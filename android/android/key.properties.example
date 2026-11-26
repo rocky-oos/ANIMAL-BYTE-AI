@@ -1,0 +1,5 @@
+# Copy to android/key.properties and fill with your release keystore details
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=animal_byte_release
+storeFile=../keystore/animal-byte-release.jks

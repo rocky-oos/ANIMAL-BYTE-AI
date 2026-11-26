@@ -1,0 +1,242 @@
+name: Build ANIMAL BYTE AI Distributables
+
+on:
+  push:
+    branches: [main, master]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-web:
+    name: Build Website & Backend Bundle (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Website & Backend
+        run: |
+          if [ -f "package.json" ] && [ -f "server.ts" ]; then
+            npm install
+            npm run lint
+            npm run build
+            test -f dist/index.html
+            test -f dist/server.js
+          elif [ -f "website/dist/index.html" ] && [ -f "backend/server.js" ]; then
+            echo "Using extracted ANIMAL_BYTE_AI layout with compiled website/dist and backend/server.js"
+            test -f website/dist/index.html
+            test -f backend/server.js
+          else
+            echo "Error: Could not locate root build entry or pre-synced website/dist bundle."
+            exit 1
+          fi
+
+      - name: Upload Web & Backend Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ANIMAL_BYTE_AI_Web_Backend
+          path: |
+            dist/
+            website/dist/
+
+  build-windows-exe:
+    name: Build Windows Desktop NSIS EXE (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Website & Backend Server Bundle
+        shell: pwsh
+        run: |
+          if ((Test-Path "package.json") -and (Test-Path "server.ts") -and (Test-Path "ANIMAL_BYTE_AI/windows")) {
+            npm install
+            npm run build
+            New-Item -ItemType Directory -Force -Path ANIMAL_BYTE_AI/website/dist | Out-Null
+            Copy-Item -Recurse -Force dist/* ANIMAL_BYTE_AI/website/dist/
+            Copy-Item -Force dist/server.js ANIMAL_BYTE_AI/backend/server.js
+            Copy-Item -Force dist/server.js ANIMAL_BYTE_AI/backend/server.mjs
+            Copy-Item -Recurse -Force src/* ANIMAL_BYTE_AI/website/src/
+            Copy-Item -Recurse -Force shared/* ANIMAL_BYTE_AI/shared/
+            New-Item -ItemType Directory -Force -Path ANIMAL_BYTE_AI/database | Out-Null
+            Copy-Item -Force database/schema.sql, database/db.ts ANIMAL_BYTE_AI/database/
+            New-Item -ItemType Directory -Force -Path ANIMAL_BYTE_AI/assets | Out-Null
+            if (Test-Path src/assets) { Copy-Item -Recurse -Force src/assets/* ANIMAL_BYTE_AI/assets/ }
+            Set-Content -Path "$env:RUNNER_TEMP/win_dir.txt" -Value "ANIMAL_BYTE_AI/windows"
+          } elseif (Test-Path "windows/package.json") {
+            if ((Test-Path "backend/server.js") -and (-not (Test-Path "backend/server.mjs"))) {
+              Copy-Item -Force backend/server.js backend/server.mjs
+            }
+            Set-Content -Path "$env:RUNNER_TEMP/win_dir.txt" -Value "windows"
+          } else {
+            Write-Error "Windows Electron directory not found."
+            exit 1
+          }
+
+      - name: Install Windows Electron Dependencies & Build NSIS EXE
+        shell: pwsh
+        run: |
+          $winDir = (Get-Content "$env:RUNNER_TEMP/win_dir.txt").Trim()
+          Push-Location $winDir
+          npm install
+          npm run build:win
+          Get-ChildItem release/*.exe
+          Pop-Location
+
+      - name: Upload Windows EXE Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ANIMAL_BYTE_AI_Windows_EXE
+          path: |
+            ANIMAL_BYTE_AI/windows/release/*.exe
+            windows/release/*.exe
+
+  build-android-apk:
+    name: Build Android Release APK (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.4'
+          channel: 'stable'
+          cache: true
+
+      - name: Locate Android Directory & Ensure Gradle Wrapper + Signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -d "ANIMAL_BYTE_AI/android" ]; then
+            ANDROID_DIR="ANIMAL_BYTE_AI/android"
+          elif [ -d "android" ] && [ -f "android/pubspec.yaml" ]; then
+            ANDROID_DIR="android"
+          else
+            echo "Error: Flutter Android directory not found."
+            exit 1
+          fi
+          echo "ANDROID_DIR=$ANDROID_DIR" >> "$GITHUB_ENV"
+
+          cd "$ANDROID_DIR"
+          if [ ! -f "android/gradlew" ]; then
+            mkdir -p /tmp/flutter_tpl
+            flutter create /tmp/flutter_tpl --platforms=android --org com.animalbyteai --project-name animal_byte_ai
+            cp /tmp/flutter_tpl/android/gradlew android/gradlew
+            cp /tmp/flutter_tpl/android/gradlew.bat android/gradlew.bat
+            mkdir -p android/gradle/wrapper
+            cp -r /tmp/flutter_tpl/android/gradle/wrapper/* android/gradle/wrapper/
+            chmod +x android/gradlew
+          fi
+          mkdir -p android/keystore
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/keystore/animal-byte-release.jks
+            cat <<EOF > android/key.properties
+          storePassword=$ANDROID_STORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=${ANDROID_KEY_ALIAS:-animal_byte_release}
+          storeFile=../keystore/animal-byte-release.jks
+          EOF
+          else
+            echo "No release keystore secret provided; generating ephemeral CI signing keystore."
+            keytool -genkeypair -v -keystore android/keystore/animal-byte-release.jks \
+              -keyalg RSA -keysize 2048 -validity 3650 \
+              -alias animal_byte_release \
+              -storepass animalbyteci -keypass animalbyteci \
+              -dname "CN=ANIMAL BYTE AI, OU=Studio, O=AnimalByteAI, L=Studio, S=CA, C=US"
+            cat <<EOF > android/key.properties
+          storePassword=animalbyteci
+          keyPassword=animalbyteci
+          keyAlias=animal_byte_release
+          storeFile=../keystore/animal-byte-release.jks
+          EOF
+          fi
+
+      - name: Build Signed Release APK
+        run: |
+          cd "$ANDROID_DIR"
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/ANIMAL BYTE AI.apk"
+          ls -lh build/app/outputs/flutter-apk/
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ANIMAL_BYTE_AI_Android_APK
+          path: |
+            ANIMAL_BYTE_AI/android/build/app/outputs/flutter-apk/ANIMAL BYTE AI.apk
+            ANIMAL_BYTE_AI/android/build/app/outputs/flutter-apk/app-release.apk
+            android/build/app/outputs/flutter-apk/ANIMAL BYTE AI.apk
+            android/build/app/outputs/flutter-apk/app-release.apk
+
+  package-release:
+    name: Package Full Multi-Platform Release
+    needs: [build-web, build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Assemble Complete Release Archive
+        run: |
+          if [ -d "ANIMAL_BYTE_AI" ]; then
+            mkdir -p ANIMAL_BYTE_AI/dist-artifacts
+            cp -r artifacts/* ANIMAL_BYTE_AI/dist-artifacts/
+            zip -r ANIMAL_BYTE_AI_COMPLETE_RELEASE.zip ANIMAL_BYTE_AI -x "*.env" "*.db*" "*.jks" "*.keystore" "*key.properties" "*node_modules*"
+          else
+            mkdir -p dist-artifacts
+            cp -r artifacts/* dist-artifacts/
+            zip -r ANIMAL_BYTE_AI_COMPLETE_RELEASE.zip . -x "*.git*" "*.env" "*.db*" "*.jks" "*.keystore" "*key.properties" "*node_modules*"
+          fi
+          ls -lh ANIMAL_BYTE_AI_COMPLETE_RELEASE.zip
+
+      - name: Upload Combined Release Archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ANIMAL_BYTE_AI_COMPLETE_RELEASE
+          path: ANIMAL_BYTE_AI_COMPLETE_RELEASE.zip
+
+      - name: Attach to GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/ANIMAL_BYTE_AI_Windows_EXE/*.exe
+            artifacts/ANIMAL_BYTE_AI_Android_APK/*.apk
+            ANIMAL_BYTE_AI_COMPLETE_RELEASE.zip

@@ -1,0 +1,39 @@
+appId: com.animalbyteai.creatorstudio
+productName: ANIMAL BYTE AI
+copyright: Copyright © 2026 ANIMAL BYTE AI
+directories:
+  output: release
+npmRebuild: false
+files:
+  - dist-electron/**/*
+  - assets/**/*
+  - package.json
+extraResources:
+  - from: ../website/dist
+    to: studio/dist
+  - from: ../backend
+    to: studio/backend
+  - from: ../database
+    to: studio/database
+  - from: ../shared
+    to: studio/shared
+  - from: ../assets
+    to: studio/src/assets
+asarUnpack:
+  - node_modules/ffmpeg-static/**/*
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ANIMAL BYTE AI.exe
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  shortcutName: ANIMAL BYTE AI Creator Studio
+  uninstallDisplayName: ANIMAL BYTE AI Creator Studio

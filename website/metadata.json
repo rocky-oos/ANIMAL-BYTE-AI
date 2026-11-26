@@ -1,0 +1,6 @@
+{
+  "name": "ANIMAL BYTE AI — Creator Studio",
+  "description": "Multi-platform AI wildlife documentary and short-form video creation studio with multi-track FFmpeg editing, Gemini AI content generation, YouTube scheduling, and desktop/mobile builds.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
